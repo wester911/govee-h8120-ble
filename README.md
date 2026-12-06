@@ -3,16 +3,16 @@
 100% local, zero-cloud Home Assistant custom integration for the **GoveeLife Smart Nugget Ice Maker Pro (`H8120`)** over Govee's encrypted BLE protocol via Home Assistant Bluetooth / an ESPHome Bluetooth Proxy.
 
 ## Highlights
-- **100% Offline / Local Push (`iot_class: local_push`):** No Govee cloud account, API key, or internet access required.
+- **100% Offline / Local Polling (`iot_class: local_polling`):** No Govee cloud account, API key, or internet access required.
 - **UI Discovery & Setup:** Auto-discovers `GVH8120*` devices via Home Assistant Bluetooth (or manual MAC setup) with zero `configuration.yaml`.
-- **ESPHome Bluetooth Proxy Hardened:**
-  - 5 s `AA 01` keep-alive with 2-miss stale-link watchdog to detect and reset ghost ESPHome proxy links (`close_stale_connections_by_address()`).
-  - 50 s availability grace window so routine ~7–9 min BLE reconnects do not cause `unavailable` blips or reset automation `for:` timers.
-  - Gentle 350 ms spaced state recovery reads and 250 ms minimum write spacing to protect the appliance MCU/touchscreen.
+- **Short Connect-Poll-Disconnect Architecture (H8120 & ESPHome Proxy Safe):**
+  - Polls every 60 s (~3 s connected / 57 s idle) and connects on-demand for switch/light commands — avoids the H8120 firmware's ~19-minute persistent-BLE watchdog reset and leaves ESP32 proxy BLE slots free.
+  - Tolerates up to 2 consecutive transient poll misses before marking entities `unavailable`, and clears stale ESPHome proxy slots on error (`close_stale_connections_by_address()`).
+  - Gentle 300 ms spaced low-opcode reads, 250 ms minimum write spacing, and 300 ms RGB color-wheel drag debouncing to protect the appliance MCU/touchscreen.
 
 ## Important Prerequisites
 1. **Keep the H8120 unprovisioned on Wi-Fi:** Do not pair the ice maker to Wi-Fi (not even to a firewalled IoT SSID). Failed Wi-Fi cloud bootstrap can trigger a ~15-minute BLE advertising shutdown, whereas an unprovisioned H8120 keeps BLE advertising indefinitely.
-2. **Dedicated ESP32 Bluetooth Proxy:** Place a dedicated ESP32 (`esp-idf`, `bluetooth_proxy: { active: true }`) near the ice maker since this integration maintains 1 persistent active BLE connection.
+2. **ESP32 Bluetooth Proxy:** Place an ESP32 (`esp-idf`, `bluetooth_proxy: { active: true }`) near the ice maker.
 
 ## Installation via Home Assistant Marketplace (HACS)
 1. Open **Marketplace** (HACS) in Home Assistant.

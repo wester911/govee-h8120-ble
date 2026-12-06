@@ -18,23 +18,19 @@ BLE_PSK = b"MakingLifeSmarte"
 BLE_LOCAL_NAME_PREFIX = "GVH8120"
 BLE_MANUFACTURER_ID = 0x8842
 
-# Timing & reliability guardrails
-# H8120 drops idle links at ~10 s; rapid polling (< 100 ms) freezes the LCD MCU.
-KEEPALIVE_INTERVAL_SECONDS = 5.0
-KEEPALIVE_REPLY_TIMEOUT_SECONDS = 3.5
-MAX_MISSED_KEEPALIVES = 2  # ~10-12 s -> force-disconnect ghost ESPHome proxy links
+# Short connect-poll-disconnect timing guardrails.
+# Holding a persistent BLE connection for ~19-20 min causes the H8120 board
+# to watchdog-reboot and short-cycle the compressor; short ~3 s polls every
+# 60 s keep the unit 100% stable and leave ESP32 proxy slots free.
+POLL_INTERVAL_SECONDS = 60
+MAX_CONSECUTIVE_POLL_FAILURES = 2  # ~2-3 min grace window before unavailable
 
-MIN_WRITE_SPACING_SECONDS = 0.25
-RECOVERY_SETTLE_SECONDS = 1.5
-RECOVERY_READ_SPACING_SECONDS = 0.35
-RGB_DEBOUNCE_SECONDS = 0.30
 HANDSHAKE_TIMEOUT_SECONDS = 5.0
-
-# Hold last-known entity state across routine ~7-9 min BLE reconnects (~1-11 s)
-# so HA automations do not suffer `unavailable` blips or reset `for:` timers.
-AVAILABILITY_GRACE_SECONDS = 50.0
-
-RECONNECT_BACKOFF_SECONDS = (3.0, 5.0, 8.0, 12.0, 15.0)
+MIN_WRITE_SPACING_SECONDS = 0.25
+POLL_READ_SPACING_SECONDS = 0.30
+TEMP_WAIT_TIMEOUT_SECONDS = 3.2
+COMMAND_CONFIRM_WAIT_SECONDS = 1.2
+RGB_DEBOUNCE_SECONDS = 0.30
 
 # Mode enum values (matches translations)
 MODE_STANDBY = "standby"

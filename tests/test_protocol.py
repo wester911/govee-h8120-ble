@@ -176,13 +176,15 @@ class TestH8120Protocol(unittest.TestCase):
         self.assertFalse(res.is_keepalive_reply)
         self.assertIsNone(state.is_making_ice)
 
-    def test_recovery_queries_safe_and_ordered(self) -> None:
-        opcodes = [q[1] for q in protocol.RECOVERY_QUERIES]
+    def test_poll_queries_safe_and_low_opcode(self) -> None:
+        opcodes = [q[1] for q in protocol.POLL_QUERIES]
         for op in opcodes:
             self.assertGreater(op, 0x00)
             self.assertLess(op, 0xB0)
-        self.assertLess(opcodes.index(0x19), opcodes.index(0x01))
-        self.assertLess(opcodes.index(0x17), opcodes.index(0x01))
+        self.assertIn(0x19, opcodes)
+        self.assertIn(0x17, opcodes)
+        self.assertIn(0x1B, opcodes)
+        self.assertNotIn(0x01, opcodes)
 
 
 if __name__ == "__main__":

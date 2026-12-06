@@ -5,8 +5,7 @@ Verified empirically on H8120 firmware 1.00.51:
 - Handshake: E7 01 / E7 02 encrypted with static PSK `MakingLifeSmarte`
   yielding a 16-byte session key for all subsequent frames.
 - Guardrail: NEVER query opcode 0x00 or unknown high opcodes (0xB0..0xFF),
-  and never rapid-fire writes — saturating the appliance MCU UART can lock
-  the touchscreen until power-cycled.
+  and never rapid-fire writes or hold a persistent 24/7 BLE session.
 """
 
 from __future__ import annotations
@@ -21,19 +20,15 @@ from .const import (
     MODE_STANDBY,
 )
 
-# Verified safe low-opcode status queries for gentle connect/reconnect recovery.
-# AA 19 / AA 17 are queried before AA 01 because the H8120 radio briefly returns
-# AA 01 = 00 00 right after a BLE reconnect before syncing with the main MCU.
-RECOVERY_QUERIES: tuple[bytes, ...] = (
+# Verified safe low-opcode status queries for short connect-poll-disconnect cycles.
+# AA 19 provides standby/making_ice/cleaning directly without AA 01's transient glitch.
+POLL_QUERIES: tuple[bytes, ...] = (
     b"\xaa\x19",  # Operating mode (00=standby, 01=making_ice, 02=cleaning)
     b"\xaa\x17",  # Alerts (00=normal, 01=add water, 02=ice full)
-    b"\xaa\x01",  # Power / sub-state (Standby / Making Ice / Cleaning)
     b"\xaa\x1b\x01",  # Ambient light on/off + brightness (1..100%)
     b"\xaa\x25",  # Clean / mode event
     b"\xaa\x28",  # Diagnostic register 0x28
 )
-
-KEEPALIVE_QUERY = b"\xaa\x01"
 
 
 @dataclass
@@ -53,7 +48,7 @@ class H8120State:
     clean_event_code: int | None = None
     reg_28_hex: str | None = None
     rssi: int | None = None
-    reconnect_count: int = 0
+    reconnect_count: int = 0  # Counts BLE poll retries / errors
 
 
 @dataclass(frozen=True)
@@ -62,6 +57,9 @@ class FrameParseResult:
 
     state_changed: bool = False
     is_keepalive_reply: bool = False
+    is_temp_frame: bool = False
+    is_mode_frame: bool = False
+    is_light_frame: bool = False
 
 
 def rc4(key: bytes, data: bytes) -> bytes:
@@ -176,15 +174,13 @@ def parse_frame(frame: bytes, state: H8120State) -> FrameParseResult:
     prefix = frame[0]
     opcode = frame[1]
     changed = False
-    is_keepalive_reply = False
 
     # Validate XOR checksum on standard AA query replies only
     if prefix == 0xAA and xor_checksum(frame[:19]) != frame[19]:
         return FrameParseResult()
 
-    # AA 01: Power / sub-state (also serves as our 5 s keep-alive reply)
+    # AA 01: Power / sub-state
     if prefix == 0xAA and opcode == 0x01:
-        is_keepalive_reply = True
         b2, b3 = frame[2], frame[3]
         if b2 == 0x00:
             new_making = False
@@ -196,7 +192,7 @@ def parse_frame(frame: bytes, state: H8120State) -> FrameParseResult:
             new_making = False
             new_mode = MODE_CLEANING
         else:
-            return FrameParseResult(state_changed=False, is_keepalive_reply=True)
+            return FrameParseResult(is_keepalive_reply=True)
 
         if state.is_making_ice != new_making:
             state.is_making_ice = new_making
@@ -204,9 +200,9 @@ def parse_frame(frame: bytes, state: H8120State) -> FrameParseResult:
         if state.mode != new_mode:
             state.mode = new_mode
             changed = True
-        return FrameParseResult(state_changed=changed, is_keepalive_reply=True)
+        return FrameParseResult(state_changed=changed, is_keepalive_reply=True, is_mode_frame=True)
 
-    # AA 19 / EE 19: Operating mode (pushed instantly on state transitions)
+    # AA 19 / EE 19: Operating mode
     if prefix in (0xAA, 0xEE) and opcode == 0x19:
         mode_byte = frame[2]
         if mode_byte == 0x00:
@@ -227,7 +223,7 @@ def parse_frame(frame: bytes, state: H8120State) -> FrameParseResult:
         if state.is_making_ice != new_making:
             state.is_making_ice = new_making
             changed = True
-        return FrameParseResult(state_changed=changed)
+        return FrameParseResult(state_changed=changed, is_mode_frame=True)
 
     # AA 17 / EE 17: Alerts (00=clear, 01=add water, 02=ice full)
     if prefix in (0xAA, 0xEE) and opcode == 0x17:
@@ -255,7 +251,7 @@ def parse_frame(frame: bytes, state: H8120State) -> FrameParseResult:
         if 1 <= bright <= 100 and state.light_brightness_pct != bright:
             state.light_brightness_pct = bright
             changed = True
-        return FrameParseResult(state_changed=changed)
+        return FrameParseResult(state_changed=changed, is_light_frame=True)
 
     # EE F0 01: Exhaust/chassis temperature (pushed every ~3 s, uint16 BE / 100 °C)
     if prefix == 0xEE and opcode == 0xF0 and frame[2] == 0x01:
@@ -263,7 +259,7 @@ def parse_frame(frame: bytes, state: H8120State) -> FrameParseResult:
         if -20.0 <= temp_c <= 80.0 and state.internal_temp_c != temp_c:
             state.internal_temp_c = temp_c
             changed = True
-        return FrameParseResult(state_changed=changed)
+        return FrameParseResult(state_changed=changed, is_temp_frame=True)
 
     # AA 25 / EE 25: Clean / mode event
     if prefix in (0xAA, 0xEE) and opcode == 0x25:

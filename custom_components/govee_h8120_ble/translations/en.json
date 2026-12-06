@@ -65,7 +65,7 @@
         "name": "Bluetooth signal"
       },
       "ble_reconnects": {
-        "name": "Bluetooth reconnects"
+        "name": "Bluetooth poll retries"
       },
       "register_28": {
         "name": "Register 28"

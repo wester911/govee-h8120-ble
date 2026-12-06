@@ -31,6 +31,10 @@ POLL_QUERIES: tuple[bytes, ...] = (
 )
 
 
+class ActionBlockedError(Exception):
+    """Raised when a requested command is blocked by live appliance state."""
+
+
 @dataclass
 class H8120State:
     """Decoded live state of a GoveeLife H8120 ice maker."""
@@ -158,6 +162,52 @@ def build_light_rgb_cmd(red: int, green: int, blue: int) -> bytes:
     g = max(0, min(255, int(green)))
     b = max(0, min(255, int(blue)))
     return build_frame(bytes((0x3A, 0xB6, 0x15, 0xFC, 0x01, r, g, b)))
+
+
+def plan_ice_making_frames(state: H8120State, turn_on: bool) -> list[bytes]:
+    """Decide ice-making write frames from freshly read live hardware state.
+
+    - Refuses to interrupt an active Cleaning cycle (`MODE_CLEANING`).
+    - Skips redundant writes when the unit is already in the requested mode.
+    """
+    if state.mode == MODE_CLEANING:
+        raise ActionBlockedError(
+            "Cannot change ice making while a cleaning cycle is active"
+        )
+    if turn_on and state.mode == MODE_MAKING_ICE:
+        return []
+    if not turn_on and state.mode == MODE_STANDBY:
+        return []
+    return [build_ice_making_cmd(turn_on)]
+
+
+def plan_light_frames(
+    state: H8120State,
+    *,
+    turn_on: bool,
+    brightness_pct: int | None = None,
+    rgb_color: tuple[int, int, int] | None = None,
+) -> list[bytes]:
+    """Decide minimal ambient-light write frames from freshly read live state."""
+    if not turn_on:
+        if state.light_on is False:
+            return []
+        return [build_light_power_cmd(False)]
+
+    frames: list[bytes] = []
+    if state.light_on is not True:
+        frames.append(build_light_power_cmd(True))
+
+    if brightness_pct is not None:
+        clamped = max(1, min(100, int(brightness_pct)))
+        if state.light_brightness_pct != clamped:
+            frames.append(build_light_brightness_cmd(clamped))
+
+    if rgb_color is not None:
+        r, g, b = (max(0, min(255, int(c))) for c in rgb_color)
+        frames.append(build_light_rgb_cmd(r, g, b))
+
+    return frames
 
 
 def parse_frame(frame: bytes, state: H8120State) -> FrameParseResult:

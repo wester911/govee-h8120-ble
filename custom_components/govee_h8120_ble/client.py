@@ -29,17 +29,16 @@ from .const import (
 )
 from .protocol import (
     POLL_QUERIES,
+    ActionBlockedError,
     H8120State,
     build_frame,
     build_handshake_e701,
     build_handshake_e702,
-    build_ice_making_cmd,
-    build_light_brightness_cmd,
-    build_light_power_cmd,
-    build_light_rgb_cmd,
     decrypt_frame,
     encrypt_frame,
     parse_frame,
+    plan_ice_making_frames,
+    plan_light_frames,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -208,11 +207,30 @@ class H8120BleClient:
 
                 assert self._session_key is not None
                 await action(self._session_key)
+            except ActionBlockedError:
+                # BLE link itself succeeded; do not blame or reset the proxy slot.
+                raise
             except Exception:
                 had_error = True
                 raise
             finally:
                 await self._disconnect_quietly(clear_stale=had_error)
+
+    async def _read_all_registers(
+        self, session_key: bytes, *, notify_ha: bool = True
+    ) -> None:
+        """Read all safe status registers and optionally sync fresh state to HA."""
+        for query in POLL_QUERIES:
+            if self._stop_requested:
+                return
+            await self._write_encrypted(session_key, build_frame(query))
+            await asyncio.sleep(POLL_READ_SPACING_SECONDS)
+        # Brief settle so the final AA reply is parsed before inspecting state.
+        await asyncio.sleep(0.20)
+        if notify_ha:
+            self._ever_polled = True
+            self._consecutive_failures = 0
+            self._on_state_update()
 
     async def async_poll(self) -> None:
         """Connect (~3 s), read safe status registers + 1 exhaust temp, then disconnect."""
@@ -221,11 +239,7 @@ class H8120BleClient:
             started = time.monotonic()
             self._temp_event.clear()
 
-            for query in POLL_QUERIES:
-                if self._stop_requested:
-                    return
-                await self._write_encrypted(session_key, build_frame(query))
-                await asyncio.sleep(POLL_READ_SPACING_SECONDS)
+            await self._read_all_registers(session_key, notify_ha=False)
 
             # Wait briefly for one unsolicited EE F0 01 temperature push (~every 3 s)
             # if it did not already arrive during the status reads.
@@ -257,11 +271,24 @@ class H8120BleClient:
         )
 
     async def async_set_ice_making(self, turn_on: bool) -> None:
-        """Start or stop ice making (`33 01 01` / `33 01 00`) in a short session."""
+        """Read live state, update HA, then start or stop ice making if appropriate."""
 
         async def _cmd_action(session_key: bytes) -> None:
+            await self._read_all_registers(session_key)
+            frames = plan_ice_making_frames(self.state, turn_on)
+            if not frames:
+                _LOGGER.debug(
+                    "Govee H8120 (%s) already in mode=%s; skipping redundant ice_making=%s write",
+                    self.address,
+                    self.state.mode,
+                    turn_on,
+                )
+                return
+
             self._mode_event.clear()
-            await self._write_encrypted(session_key, build_ice_making_cmd(turn_on))
+            for frame in frames:
+                await self._write_encrypted(session_key, frame)
+
             try:
                 await asyncio.wait_for(
                     self._mode_event.wait(), timeout=COMMAND_CONFIRM_WAIT_SECONDS
@@ -282,36 +309,48 @@ class H8120BleClient:
         brightness_pct: int | None = None,
         rgb_color: tuple[int, int, int] | None = None,
     ) -> None:
-        """Control ambient light power, brightness (1-100%), and RGB in a short session."""
+        """Read live state, update HA, then send minimal ambient-light commands."""
 
         async def _light_action(session_key: bytes) -> None:
+            await self._read_all_registers(session_key)
+            frames = plan_light_frames(
+                self.state,
+                turn_on=turn_on,
+                brightness_pct=brightness_pct,
+                rgb_color=rgb_color,
+            )
+            if not frames:
+                _LOGGER.debug(
+                    "Govee H8120 (%s) light already matches target (on=%s, brightness=%s); skipping write",
+                    self.address,
+                    self.state.light_on,
+                    self.state.light_brightness_pct,
+                )
+                return
+
+            if rgb_color is not None and self.state.ice_full:
+                _LOGGER.debug(
+                    "Govee H8120 (%s) has Ice Full active; LEDs stay pulsing blue until cleared or Standby",
+                    self.address,
+                )
+
             self._light_event.clear()
-            if not turn_on:
-                await self._write_encrypted(session_key, build_light_power_cmd(False))
+            wrote_power_or_brightness = False
+            for frame in frames:
+                await self._write_encrypted(session_key, frame)
+                if frame[0] == 0x3A and frame[1] == 0x1B:
+                    wrote_power_or_brightness = True
+                elif frame[0] == 0x3A and frame[1] == 0xB6 and rgb_color is not None:
+                    self.state.light_rgb = tuple(
+                        max(0, min(255, int(c))) for c in rgb_color
+                    )  # type: ignore[assignment]
+
+            if wrote_power_or_brightness:
                 try:
                     await asyncio.wait_for(self._light_event.wait(), timeout=0.8)
                 except TimeoutError:
                     await self._write_encrypted(session_key, build_frame(b"\xaa\x1b\x01"))
                     await asyncio.sleep(0.3)
-                return
-
-            if not self.state.light_on or (brightness_pct is None and rgb_color is None):
-                await self._write_encrypted(session_key, build_light_power_cmd(True))
-
-            if brightness_pct is not None:
-                await self._write_encrypted(
-                    session_key, build_light_brightness_cmd(brightness_pct)
-                )
-
-            if rgb_color is not None:
-                r, g, b = (max(0, min(255, int(c))) for c in rgb_color)
-                await self._write_encrypted(session_key, build_light_rgb_cmd(r, g, b))
-                self.state.light_rgb = (r, g, b)
-
-            try:
-                await asyncio.wait_for(self._light_event.wait(), timeout=0.6)
-            except TimeoutError:
-                pass
 
         await self._run_session(_light_action)
         self._ever_polled = True

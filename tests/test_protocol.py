@@ -186,6 +186,62 @@ class TestH8120Protocol(unittest.TestCase):
         self.assertIn(0x1B, opcodes)
         self.assertNotIn(0x01, opcodes)
 
+    def test_plan_ice_making_read_before_write_guards(self) -> None:
+        # Active cleaning cycle must NEVER be interrupted by switch writes
+        cleaning = protocol.H8120State(mode=const.MODE_CLEANING, is_making_ice=False)
+        with self.assertRaises(protocol.ActionBlockedError):
+            protocol.plan_ice_making_frames(cleaning, True)
+        with self.assertRaises(protocol.ActionBlockedError):
+            protocol.plan_ice_making_frames(cleaning, False)
+
+        # Redundant writes are skipped when hardware already matches target
+        standby = protocol.H8120State(mode=const.MODE_STANDBY, is_making_ice=False)
+        self.assertEqual(protocol.plan_ice_making_frames(standby, False), [])
+        self.assertEqual(
+            protocol.plan_ice_making_frames(standby, True),
+            [protocol.build_ice_making_cmd(True)],
+        )
+
+        making = protocol.H8120State(mode=const.MODE_MAKING_ICE, is_making_ice=True)
+        self.assertEqual(protocol.plan_ice_making_frames(making, True), [])
+        self.assertEqual(
+            protocol.plan_ice_making_frames(making, False),
+            [protocol.build_ice_making_cmd(False)],
+        )
+
+    def test_plan_light_read_before_write_decisions(self) -> None:
+        # Turning off when already off -> no-op
+        off_state = protocol.H8120State(light_on=False, light_brightness_pct=60)
+        self.assertEqual(protocol.plan_light_frames(off_state, turn_on=False), [])
+
+        # Brightness drag when physically turned off -> sends power ON + brightness
+        self.assertEqual(
+            protocol.plan_light_frames(off_state, turn_on=True, brightness_pct=80),
+            [
+                protocol.build_light_power_cmd(True),
+                protocol.build_light_brightness_cmd(80),
+            ],
+        )
+
+        # Already on at 60% -> turning on at 60% is a no-op
+        on_state = protocol.H8120State(light_on=True, light_brightness_pct=60)
+        self.assertEqual(
+            protocol.plan_light_frames(on_state, turn_on=True, brightness_pct=60),
+            [],
+        )
+
+        # Already on -> RGB-only sends only 3A B6
+        self.assertEqual(
+            protocol.plan_light_frames(on_state, turn_on=True, rgb_color=(0, 255, 0)),
+            [protocol.build_light_rgb_cmd(0, 255, 0)],
+        )
+
+        # Already on -> turn off sends 3A 1B 01 01 00
+        self.assertEqual(
+            protocol.plan_light_frames(on_state, turn_on=False),
+            [protocol.build_light_power_cmd(False)],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import H8120ConfigEntry
 from .coordinator import H8120Coordinator
 from .entity import H8120Entity
+from .protocol import ActionBlockedError
 
 
 async def async_setup_entry(
@@ -44,7 +45,7 @@ class H8120IceMakingSwitch(H8120Entity, SwitchEntity):
         """Start making ice."""
         try:
             await self.coordinator.client.async_set_ice_making(True)
-        except BleakError as err:
+        except (ActionBlockedError, BleakError) as err:
             raise HomeAssistantError(
                 f"Failed to start ice making on {self.coordinator.device_name}: {err}"
             ) from err
@@ -53,7 +54,7 @@ class H8120IceMakingSwitch(H8120Entity, SwitchEntity):
         """Stop making ice (put into Standby)."""
         try:
             await self.coordinator.client.async_set_ice_making(False)
-        except BleakError as err:
+        except (ActionBlockedError, BleakError) as err:
             raise HomeAssistantError(
                 f"Failed to stop ice making on {self.coordinator.device_name}: {err}"
             ) from err

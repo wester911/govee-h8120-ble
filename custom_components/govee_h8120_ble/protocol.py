@@ -21,15 +21,16 @@ from .const import (
     MODE_STANDBY,
 )
 
-# Verified safe status queries for gentle connect/reconnect state recovery.
+# Verified safe low-opcode status queries for gentle connect/reconnect recovery.
+# AA 19 / AA 17 are queried before AA 01 because the H8120 radio briefly returns
+# AA 01 = 00 00 right after a BLE reconnect before syncing with the main MCU.
 RECOVERY_QUERIES: tuple[bytes, ...] = (
-    b"\xaa\x01",  # Power / sub-state (Standby / Making Ice / Cleaning)
-    b"\xaa\x17",  # Alerts (00=normal, 01=add water, 02=ice full)
     b"\xaa\x19",  # Operating mode (00=standby, 01=making_ice, 02=cleaning)
+    b"\xaa\x17",  # Alerts (00=normal, 01=add water, 02=ice full)
+    b"\xaa\x01",  # Power / sub-state (Standby / Making Ice / Cleaning)
     b"\xaa\x1b\x01",  # Ambient light on/off + brightness (1..100%)
     b"\xaa\x25",  # Clean / mode event
     b"\xaa\x28",  # Diagnostic register 0x28
-    b"\xaa\xc1\x02",  # Runtime counter (verified safe sub-indexed read)
 )
 
 KEEPALIVE_QUERY = b"\xaa\x01"
@@ -256,7 +257,7 @@ def parse_frame(frame: bytes, state: H8120State) -> FrameParseResult:
             changed = True
         return FrameParseResult(state_changed=changed)
 
-    # EE F0 01: Internal temperature (pushed every ~3 s, uint16 BE / 100 °C)
+    # EE F0 01: Exhaust/chassis temperature (pushed every ~3 s, uint16 BE / 100 °C)
     if prefix == 0xEE and opcode == 0xF0 and frame[2] == 0x01:
         temp_c = round(int.from_bytes(frame[3:5], "big") / 100.0, 2)
         if -20.0 <= temp_c <= 80.0 and state.internal_temp_c != temp_c:

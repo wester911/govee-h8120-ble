@@ -31,8 +31,8 @@
 | **Mode** | `sensor` (`enum`) | `standby`, `making_ice`, `cleaning` |
 | **Ice full** | `binary_sensor` | Instant push via `EE 17` / `AA 17` (`0x02`) |
 | **Add water** | `binary_sensor` (`problem`) | Instant push via `EE 17` / `AA 17` (`0x01`) |
-| **Internal temperature** | `sensor` (`temperature`) | Instant push every ~3 s via `EE F0 01` (°C; auto-converted by HA) |
-| **Runtime** | `sensor` (`diagnostic`) | Cumulative minutes (`AA C1 02`) |
+| **Exhaust temperature** | `sensor` (`temperature`) | Instant push every ~3 s via `EE F0 01` (°C; auto-converted by HA) |
+| **Runtime** | `sensor` (`diagnostic`, disabled by default) | Cumulative minutes (`AA C1 02`, not queried by default) |
 | **Alert code** | `sensor` (`diagnostic`) | Raw hex byte from `AA 17` / `EE 17` |
 | **Bluetooth signal** | `sensor` (`diagnostic`) | RSSI in dBm from HA Bluetooth advertisements |
 | **Bluetooth reconnects** | `sensor` (`diagnostic`) | Reconnect counter since HA startup |

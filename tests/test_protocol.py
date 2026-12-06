@@ -144,7 +144,7 @@ class TestH8120Protocol(unittest.TestCase):
         self.assertFalse(state.light_on)
         self.assertEqual(state.light_brightness_pct, 60)
 
-        # EE F0 01 Internal temperature (20.50 C = 0x0802)
+        # EE F0 01 Exhaust/chassis temperature (20.50 C = 0x0802)
         res = protocol.parse_frame(
             bytes.fromhex("ee f0 01 08 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"),
             state,
@@ -175,6 +175,14 @@ class TestH8120Protocol(unittest.TestCase):
         self.assertFalse(res.state_changed)
         self.assertFalse(res.is_keepalive_reply)
         self.assertIsNone(state.is_making_ice)
+
+    def test_recovery_queries_safe_and_ordered(self) -> None:
+        opcodes = [q[1] for q in protocol.RECOVERY_QUERIES]
+        for op in opcodes:
+            self.assertGreater(op, 0x00)
+            self.assertLess(op, 0xB0)
+        self.assertLess(opcodes.index(0x19), opcodes.index(0x01))
+        self.assertLess(opcodes.index(0x17), opcodes.index(0x01))
 
 
 if __name__ == "__main__":

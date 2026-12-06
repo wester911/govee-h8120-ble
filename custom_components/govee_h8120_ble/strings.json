@@ -53,7 +53,7 @@
         }
       },
       "internal_temperature": {
-        "name": "Internal temperature"
+        "name": "Exhaust temperature"
       },
       "runtime": {
         "name": "Runtime"

@@ -60,6 +60,7 @@ SENSORS: tuple[H8120SensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfTime.MINUTES,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda state: state.runtime_minutes,
     ),
     H8120SensorDescription(

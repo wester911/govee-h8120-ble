@@ -28,6 +28,7 @@ from .const import (
     MIN_WRITE_SPACING_SECONDS,
     RECONNECT_BACKOFF_SECONDS,
     RECOVERY_READ_SPACING_SECONDS,
+    RECOVERY_SETTLE_SECONDS,
 )
 from .protocol import (
     KEEPALIVE_QUERY,
@@ -193,6 +194,15 @@ class H8120BleClient:
             result = parse_frame(frame, self.state)
             if result.is_keepalive_reply:
                 self._aa01_event.set()
+            if frame[:3] != b"\xee\xf0\x01" and not (
+                result.is_keepalive_reply and not result.state_changed
+            ):
+                _LOGGER.debug(
+                    "RX %s: %s (changed=%s)",
+                    self.address,
+                    frame.hex(" "),
+                    result.state_changed,
+                )
             if result.state_changed:
                 self._on_state_update()
             return
@@ -216,6 +226,8 @@ class H8120BleClient:
             if elapsed < MIN_WRITE_SPACING_SECONDS:
                 await asyncio.sleep(MIN_WRITE_SPACING_SECONDS - elapsed)
 
+            if frame20[:2] != b"\xaa\x01":
+                _LOGGER.debug("TX %s: %s", self.address, frame20[:10].hex(" "))
             encrypted = encrypt_frame(key, frame20)
             await client.write_gatt_char(CHAR_WRITE_UUID, encrypted, response=True)
             self._last_write_monotonic = time.monotonic()
@@ -274,9 +286,19 @@ class H8120BleClient:
         self._on_state_update()
 
     async def _run_state_recovery(self) -> None:
-        """Gently read all safe baseline registers spaced 350 ms apart."""
+        """Gently read all safe baseline registers after brief post-handshake settle."""
         if not self.is_connected or self._session_key is None:
             return
+        # Allow the H8120 radio module ~1.5 s to sync registers with the appliance MCU
+        # after a BLE reconnect (avoids a transient AA 01 = 00 00 standby glitch).
+        try:
+            await asyncio.wait_for(
+                self._disconnected_event.wait(),
+                timeout=RECOVERY_SETTLE_SECONDS,
+            )
+            return
+        except TimeoutError:
+            pass
         for query in RECOVERY_QUERIES:
             if self._stop_requested or self._disconnected_event.is_set():
                 return

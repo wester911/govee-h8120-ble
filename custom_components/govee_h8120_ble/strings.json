@@ -1,0 +1,75 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add GoveeLife H8120 Ice Maker",
+        "description": "Select a discovered H8120 or enter its Bluetooth MAC address.",
+        "data": {
+          "address": "Bluetooth device / MAC address",
+          "name": "Device name"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "Confirm GoveeLife H8120",
+        "description": "Do you want to add **{name}** (`{address}`) over local Bluetooth?",
+        "data": {
+          "name": "Device name"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Enter a valid Bluetooth MAC address (e.g. AA:BB:CC:DD:EE:FF)."
+    },
+    "abort": {
+      "already_configured": "This ice maker is already configured."
+    }
+  },
+  "entity": {
+    "switch": {
+      "ice_making": {
+        "name": "Ice making"
+      }
+    },
+    "light": {
+      "ambient_light": {
+        "name": "Ambient light"
+      }
+    },
+    "binary_sensor": {
+      "ice_full": {
+        "name": "Ice full"
+      },
+      "add_water": {
+        "name": "Add water"
+      }
+    },
+    "sensor": {
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "standby": "Standby",
+          "making_ice": "Making ice",
+          "cleaning": "Cleaning"
+        }
+      },
+      "internal_temperature": {
+        "name": "Internal temperature"
+      },
+      "runtime": {
+        "name": "Runtime"
+      },
+      "alert_code": {
+        "name": "Alert code"
+      },
+      "ble_rssi": {
+        "name": "Bluetooth signal"
+      },
+      "ble_reconnects": {
+        "name": "Bluetooth reconnects"
+      },
+      "register_28": {
+        "name": "Register 28"
+      }
+    }
+  }
+}
